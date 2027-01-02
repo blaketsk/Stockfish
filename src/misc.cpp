@@ -91,7 +91,7 @@ struct Tie: public std::streambuf {  // MSVC requires split streambuf for cin an
 
         std::lock_guard lg(mutex);
 
-        if (c != EOF)
+        if (c != traits_type::eof())
         {
             line += char(c);
 
