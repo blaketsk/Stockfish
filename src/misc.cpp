@@ -64,42 +64,60 @@ constexpr std::string_view version = "dev";
 
 struct Tie: public std::streambuf {  // MSVC requires split streambuf for cin and cout
 
-    Tie(std::streambuf* b, std::streambuf* l) :
+    Tie(std::streambuf* b, std::streambuf* l, const char* p) :
         buf(b),
-        logBuf(l) {}
+        logBuf(l),
+        prefix(p) {}
 
     int sync() override {
         std::lock_guard lg(mutex);
         return logBuf->pubsync(), buf->pubsync();
     }
-    int overflow(int c) override { return log(buf->sputc(char(c)), "<< "); }
+    int overflow(int c) override { return log(buf->sputc(char(c))); }
     int underflow() override { return buf->sgetc(); }
-    int uflow() override { return log(buf->sbumpc(), ">> "); }
+    int uflow() override { return log(buf->sbumpc()); }
 
     std::streambuf *buf, *logBuf;
+    const char*     prefix;
+    std::string     line;
 
     // The UCI thread reads commands while a search thread writes output, and
     // both go to the same log file.
     static inline std::mutex mutex;
 
-    int log(int c, const char* prefix) {
+    // Collect the characters and write each line to the log at once, so that
+    // lines of input and output do not interleave.
+    int log(int c) {
 
         std::lock_guard lg(mutex);
 
-        static int last = '\n';  // Single log file
+        if (c != EOF)
+        {
+            line += char(c);
 
-        if (last == '\n')
+            if (c == '\n')
+                write_line();
+        }
+        return c;
+    }
+
+    // Called with the mutex held
+    void write_line() {
+
+        if (!line.empty())
+        {
             logBuf->sputn(prefix, 3);
-
-        return last = logBuf->sputc(char(c));
+            logBuf->sputn(line.data(), std::streamsize(line.size()));
+            line.clear();
+        }
     }
 };
 
 class Logger {
 
     Logger() :
-        in(std::cin.rdbuf(), file.rdbuf()),
-        out(std::cout.rdbuf(), file.rdbuf()) {}
+        in(std::cin.rdbuf(), file.rdbuf(), ">> "),
+        out(std::cout.rdbuf(), file.rdbuf(), "<< ") {}
     ~Logger() { start(""); }
 
     std::ofstream file;
@@ -114,6 +132,11 @@ class Logger {
         {
             std::cout.rdbuf(l.out.buf);
             std::cin.rdbuf(l.in.buf);
+
+            // Write the unfinished lines before closing
+            std::lock_guard lg(Tie::mutex);
+            l.in.write_line();
+            l.out.write_line();
             l.file.close();
         }
 

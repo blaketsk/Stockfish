@@ -510,7 +510,8 @@ class TestInteractive(metaclass=OrderedClassMembers):
         self.stockfish.equals("readyok")
 
     # With a Debug Log File, the search thread writes its output to the log while the
-    # UCI thread writes the commands it reads there, so both must share a lock.
+    # UCI thread writes the commands it reads there, so both must share a lock, and
+    # each line must be written whole.
     def test_debug_log_file_during_search(self):
         log = os.path.join(PATH, "debug_log_tmp.txt")
         self.stockfish.send_command(f"setoption name Debug Log File value {log}")
@@ -530,6 +531,7 @@ class TestInteractive(metaclass=OrderedClassMembers):
         os.remove(log)
 
         assert ">> go infinite" in lines
+        assert ">> stop" in lines
         assert any(line.startswith("<< bestmove") for line in lines)
 
     # A checkmated side to move has no legal moves: the engine reports mate 0 at depth 0
